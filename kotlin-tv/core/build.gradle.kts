@@ -5,13 +5,10 @@ kotlin { jvmToolchain(17) }
 // local builds may set HONGGUOTV_REPOSITORY. The value is frozen into the
 // APK so installed clients keep checking the repository that built them.
 val updateRepository = (System.getenv("GITHUB_REPOSITORY") ?: System.getenv("HONGGUOTV_REPOSITORY") ?: "N3urda/hongguoTV")
-val generatedUpdateConfig = layout.buildDirectory.dir("generated/update-config")
-val updateConfigFile = generatedUpdateConfig.file("UpdateConfig.kt")
-updateConfigFile.asFile.apply {
-    parentFile.mkdirs()
-    writeText("package com.hongguotv.core\n\ninternal const val UPDATE_REPOSITORY = \"$updateRepository\"\n")
-}
-sourceSets.main.kotlin.srcDir(generatedUpdateConfig)
+val generatedUpdateConfigDir = layout.buildDirectory.dir("generated/update-config").get().asFile
+generatedUpdateConfigDir.mkdirs()
+File(generatedUpdateConfigDir, "UpdateConfig.kt").writeText("package com.hongguotv.core\n\ninternal const val UPDATE_REPOSITORY = \"$updateRepository\"\n")
+kotlin.sourceSets.getByName("main").kotlin.srcDir(generatedUpdateConfigDir)
 
 dependencies {
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
