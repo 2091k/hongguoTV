@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 set -euo pipefail
 repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Uploads and some git clients drop the wrapper's exec bit; restore it so the
+# direct invocation below works on Linux runners and local shells alike.
+chmod +x "$repo_dir/kotlin-tv/gradlew" 2>/dev/null || true
 if [[ -z "${JAVA_HOME:-}" ]]; then
   for native_jdk in "$HOME"/.cache/hongguotv/toolchain/jdk-17*/Contents/Home; do
     if [[ -x "$native_jdk/bin/java" ]]; then export JAVA_HOME="$native_jdk"; break; fi

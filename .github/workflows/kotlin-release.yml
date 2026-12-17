@@ -19,6 +19,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x kotlin-tv/gradlew
       - name: Validate tag and offline release contracts
         env:
           RELEASE_TAG: ${{ github.ref_name }}

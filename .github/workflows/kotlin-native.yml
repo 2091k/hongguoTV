@@ -12,6 +12,8 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - name: Ensure Gradle wrapper is executable
+        run: chmod +x kotlin-tv/gradlew
       - name: Check release metadata contract without publishing
         run: python3 -m unittest discover -s kotlin-tv/tools -p 'test_*.py'
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3 # v4
