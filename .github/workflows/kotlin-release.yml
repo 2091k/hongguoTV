@@ -91,6 +91,18 @@ jobs:
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo '::error::Could not extract release certificate digest'; exit 1; }
           echo "HONGGUOTV_CERTIFICATE_SHA256=$digest" >> "$GITHUB_ENV"
           echo "Pinned release certificate: $digest"
+      - name: Push release tag to remote
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.tag.outputs.tag }}"
+          # gh release create --verify-tag requires the tag to exist on the
+          # remote first; create it via the API (idempotent if already present).
+          if ! gh api --method POST "/repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=${{ github.sha }}" >/dev/null 2>&1; then
+            echo "Tag already exists on the remote; continuing"
+          fi
       - name: Validate signer and publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
