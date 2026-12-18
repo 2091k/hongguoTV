@@ -1,10 +1,9 @@
 # 发布与自动更新
 
-唯一发布渠道为本仓库 Releases。main/PR 验证不会发布；推送 main
-即自动触发正式发布：CI 读取源码 versionName 自动创建 `kotlin-vMAJOR.MINOR.PATCH`
-标签并构建发布，版本号必须与源码一致（发布前递增 versionCode、提交改动并完成
-评审）。已发布资产不可变；更正安装包布局必须递增补丁版本和 versionCode，禁止
-重开旧 Release、覆盖旧附件或移动旧标签。
+唯一发布渠道为本仓库 Releases。main/PR 验证不会发布；推送 main 即先查该版本 Releases：
+无产物则自动构建并发布；该标签已有产物（版本一致）则跳过构建与发布。代码改动必须先递增
+versionName、versionCode，否则推送 main 不会产生新构建。已发布资产不可变；更正安装包
+布局必须递增补丁版本和 versionCode，禁止重开旧 Release、覆盖旧附件或移动旧标签。
 
 ## 发布产物（0.16.38 起）
 

@@ -42,15 +42,36 @@ jobs:
           [[ "$tag" =~ ^kotlin-v[0-9] ]] || { echo '::error::Invalid versionName'; exit 1; }
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "Auto release tag: $tag"
-      - name: Create local tag for this commit
-        run: git tag "${{ steps.tag.outputs.tag }}" 2>/dev/null || true
+      - name: Check whether this version is already released
+        id: releasestate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ steps.tag.outputs.tag }}"
+          # Releases with assets mean this exact version is already published:
+          # nothing to build. A release without assets (failed publish) still
+          # needs a rebuild.
+          assets="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq '.assets | length' 2>/dev/null || echo 0)"
+          if [[ "$assets" -gt 0 ]]; then
+            echo "build=skip" >> "$GITHUB_OUTPUT"
+            echo "Release $tag already has $assets assets; skipping build and publish. Bump versionName for a new version."
+          else
+            echo "build=true" >> "$GITHUB_OUTPUT"
+            echo "No released assets for $tag; building and publishing."
+          fi
+      - name: Point local tag at this commit
+        if: steps.releasestate.outputs.build == 'true'
+        run: git tag -f "${{ steps.tag.outputs.tag }}"
       - name: Validate tag and offline release contracts
+        if: steps.releasestate.outputs.build == 'true'
         env:
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
           python3 -m unittest discover -s kotlin-tv/tools -p 'test_*.py'
           python3 scripts/release_tv.py validate "$RELEASE_TAG"
       - name: Require all release signing secrets
+        if: steps.releasestate.outputs.build == 'true'
         env:
           HONGGUOTV_KEYSTORE_B64: ${{ secrets.HONGGUOTV_KEYSTORE_B64 }}
           HONGGUOTV_STORE_PASSWORD: ${{ secrets.HONGGUOTV_STORE_PASSWORD }}
@@ -69,20 +90,25 @@ jobs:
           test -s "$RUNNER_TEMP/release.jks"
           echo "HONGGUOTV_KEYSTORE=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
       - uses: actions/setup-java@cf277c60eb25467037889841efdb72551f06f6c3
+        if: steps.releasestate.outputs.build == 'true'
         with:
           distribution: temurin
           java-version: '17'
       - uses: android-actions/setup-android@9fc6c4e9069bf8d3d10b2204b1fb8f6ef7065407
+        if: steps.releasestate.outputs.build == 'true'
         with:
           packages: platform-tools
       - run: sdkmanager 'platforms;android-36' 'build-tools;36.0.0' 'ndk;27.1.12297006'
-      - name: Test and build Android 5 compatibility and Android 6 platform APKs
+        if: steps.releasestate.outputs.build == 'true'
+      - name: Test and build the Android 5 universal APK
+        if: steps.releasestate.outputs.build == 'true'
         env:
           HONGGUOTV_STORE_PASSWORD: ${{ secrets.HONGGUOTV_STORE_PASSWORD }}
           HONGGUOTV_KEY_ALIAS: ${{ secrets.HONGGUOTV_KEY_ALIAS }}
           HONGGUOTV_KEY_PASSWORD: ${{ secrets.HONGGUOTV_KEY_PASSWORD }}
         run: bash scripts/build-kotlin.sh
       - name: Pin release certificate from built APKs
+        if: steps.releasestate.outputs.build == 'true'
         run: |
           set -euo pipefail
           apk="$(ls outputs/hongguotv-kotlin-*-android5.apk)"
@@ -91,26 +117,36 @@ jobs:
           [[ "$digest" =~ ^[0-9a-f]{64}$ ]] || { echo '::error::Could not extract release certificate digest'; exit 1; }
           echo "HONGGUOTV_CERTIFICATE_SHA256=$digest" >> "$GITHUB_ENV"
           echo "Pinned release certificate: $digest"
-      - name: Push release tag to remote
+      - name: Sync release tag with this commit
+        if: steps.releasestate.outputs.build == 'true'
+        id: tagstate
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           tag="${{ steps.tag.outputs.tag }}"
-          # gh release create --verify-tag requires the tag to exist on the
-          # remote first; create it via the API (idempotent if already present).
-          if ! gh api --method POST "/repos/$GITHUB_REPOSITORY/git/refs" \
-              -f "ref=refs/tags/$tag" -f "sha=${{ github.sha }}" >/dev/null 2>&1; then
-            echo "Tag already exists on the remote; continuing"
+          sha="${{ github.sha }}"
+          remote="$(gh api "repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" --jq .object.sha 2>/dev/null || true)"
+          if [[ -z "$remote" ]]; then
+            # gh release create --verify-tag requires the tag to exist on the
+            # remote first; create it via the API.
+            gh api --method POST "/repos/$GITHUB_REPOSITORY/git/refs" \
+              -f "ref=refs/tags/$tag" -f "sha=$sha" >/dev/null
+          elif [[ "$remote" != "$sha" ]]; then
+            # Tag exists at an older commit and this version is not published
+            # yet (failed run or repaired history): re-point it at this commit.
+            gh api --method PATCH "/repos/$GITHUB_REPOSITORY/git/refs/tags/$tag" \
+              -f "sha=$sha" >/dev/null
           fi
       - name: Validate signer and publish verified assets
+        if: steps.releasestate.outputs.build == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.tag.outputs.tag }}
           HONGGUOTV_AUTO_TAG: '1'
         run: python3 scripts/release_tv.py publish "$RELEASE_TAG"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        if: always()
+        if: steps.releasestate.outputs.build == 'true'
         with:
           name: kotlin-release-verification
           path: |
