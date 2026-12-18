@@ -19,6 +19,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Cache Robolectric android-all jars
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: kotlin-tv/app/.robolectric-cache
+          key: robolectric-${{ runner.os }}-${{ hashFiles('kotlin-tv/app/build.gradle.kts') }}
       - name: Ensure Gradle wrapper is executable
         run: chmod +x kotlin-tv/gradlew
       - name: Compute release tag from source version

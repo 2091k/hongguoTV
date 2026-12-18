@@ -50,6 +50,10 @@ android {
                 "robolectric.dependency.repo.url",
                 "https://repo.maven.apache.org/maven2",
             )
+            // Pin the android-all jar cache inside the workspace so CI can cache it
+            // across runs; without this Robolectric re-downloads ~1 GB per run and
+            // a transient network failure fails the whole test task.
+            it.systemProperty("robolectric.dependency.dir", System.getenv("ROBOLECTRIC_CACHE") ?: "${projectDir}/.robolectric-cache")
         }
     }
     signingConfigs {
