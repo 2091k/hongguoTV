@@ -34,10 +34,5 @@ jobs:
         if: always()
         with:
           name: kotlin-native-verification
-          path: |
-            kotlin-tv/core/build/reports/tests/test/
-            kotlin-tv/app/build/reports/tests/testDebugUnitTest/
-            kotlin-tv/app/build/reports/lint-results-debug.*
-            kotlin-tv/app/build/outputs/apk/debug/*.apk
-            kotlin-tv/app/build/platform/reports/
-            kotlin-tv/app/build/platform/outputs/apk/debug/*.apk
+          # Single downloadable test APK: the default Android 6+ platform build.
+          path: kotlin-tv/app/build/platform/outputs/apk/debug/app-debug.apk

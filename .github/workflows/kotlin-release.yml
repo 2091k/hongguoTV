@@ -1,7 +1,7 @@
 name: Publish signed Kotlin APK
 on:
   push:
-    tags: ['kotlin-v*']
+    branches: [main]
 permissions:
   contents: read
 # One publisher across all versions. Never cancel an upload halfway through.
@@ -21,9 +21,19 @@ jobs:
           persist-credentials: false
       - name: Ensure Gradle wrapper is executable
         run: chmod +x kotlin-tv/gradlew
+      - name: Compute release tag from source version
+        id: tag
+        run: |
+          set -euo pipefail
+          tag="kotlin-v$(sed -n 's/.*versionName = .*?: "\([^"]*\)".*/\1/p' kotlin-tv/app/build.gradle.kts)"
+          [[ "$tag" =~ ^kotlin-v[0-9] ]] || { echo '::error::Invalid versionName'; exit 1; }
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "Auto release tag: $tag"
+      - name: Create local tag for this commit
+        run: git tag "${{ steps.tag.outputs.tag }}" 2>/dev/null || true
       - name: Validate tag and offline release contracts
         env:
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
         run: |
           python3 -m unittest discover -s kotlin-tv/tools -p 'test_*.py'
           python3 scripts/release_tv.py validate "$RELEASE_TAG"
@@ -71,7 +81,8 @@ jobs:
       - name: Validate signer and publish verified assets
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: ${{ github.ref_name }}
+          RELEASE_TAG: ${{ steps.tag.outputs.tag }}
+          HONGGUOTV_AUTO_TAG: '1'
         run: python3 scripts/release_tv.py publish "$RELEASE_TAG"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()
@@ -80,7 +91,6 @@ jobs:
           path: |
             kotlin-tv/core/build/reports/tests/test/
             kotlin-tv/app/build/reports/lint-results-release.*
-            kotlin-tv/app/build/platform/reports/
             outputs/update.json
             outputs/SHA256SUMS
       - name: Remove temporary signing material

@@ -120,12 +120,9 @@ def release_including_draft(tag):
         page += 1
 
 
-# Explicit filenames prevent an old single-APK build from being published by accident.
+# Explicit filename prevents an old single-APK build from being published by accident.
 APK_VARIANTS = (
     ('', 'android5', {'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'}),
-    ('platform/', 'android6', set()),
-    ('platform/', 'android6-arm32-v7a', set()),
-    ('platform/', 'android6-arm64-v8a', set()),
 )
 
 
@@ -153,7 +150,7 @@ def prepare_apks(version, code, sdk, out):
     buildtools = Path(os.environ['ANDROID_HOME']) / 'build-tools/36.0.0'
     sources = [(ROOT / 'kotlin-tv/app/build' / variant / 'outputs/apk/release' / apk_filename(suffix), suffix, abis)
                for variant, suffix, abis in APK_VARIANTS]
-    require(all(path.is_file() for path, _, _ in sources), 'Release requires Android 5 and Android 6 universal, ARM32 and ARM64 APKs')
+    require(all(path.is_file() for path, _, _ in sources), 'Release requires the Android 5 universal APK')
     for path, suffix, _ in sources:
         listing = path.parent / 'output-metadata.json'
         require(listing.is_file(), 'Missing APK build output metadata')
@@ -185,10 +182,8 @@ def prepare(tag):
     out = ROOT / 'outputs'
     out.mkdir(exist_ok=True)
     apks = prepare_apks(version, code, sdk, out)
-    apk = apks[0]  # Existing updater clients continue to receive the universal APK.
+    apk = apks[0]
     data = metadata(tag, version, code, sdk, commit, apk.name, apk.stat().st_size, sha256(apk))
-    platform = apks[1]
-    data['platformApk'] = dict(name=platform.name, size=platform.stat().st_size, sha256=sha256(platform))
     manifest = out / 'update.json'
     manifest.write_text(json.dumps(data, ensure_ascii=False, indent=2) + '\n')
     source = out / f'hongguotv-{tag}-source.zip'
@@ -202,7 +197,7 @@ def prepare(tag):
         bundle.write(archive, f'hongguotv-{tag}/third-party/{archive.name}')
     checks = out / 'SHA256SUMS'
     checks.write_text(''.join(f'{sha256(p)}  {p.name}\n' for p in (*apks, source, manifest)))
-    (out / 'release-notes.md').write_text(f'''hongguoTV {version}（versionCode {code}），Android 5.0+。\n\n{NOTES}\n\n本版本使用新发布证书签名，与旧证书不兼容，无法覆盖安装；升级前须卸载旧版，本机记录不会迁移。旧 0.9 更新器不识别 API21 元数据，首次需手动安装。\n\n源码提交：{commit}。附 Android 6+ ARM32（android6-arm32-v7a）、ARM64（android6-arm64-v8a）及通用包（android6），均无 FFmpeg；Android 5 兼容通用包（android5）保留 FFmpeg。无原生库时 ARM 分包的可执行代码可能相同，分包仍由 Gradle ABI 输出生成，不通过重命名通用包代替。新版客户端按系统版本更新，旧客户端先经兼容包升级。附对应完整源码 ZIP（含 GPL-3.0 和第三方许可）、update.json、SHA256SUMS。已通过自动化测试、Release 静态检查和正式签名构建；电视真机兼容性由设备测试继续验证。\n\n构建要求与步骤见源码 kotlin-tv/AUTO_UPDATES.md；版本取自该标签的 Gradle 配置，不使用运行次数改写版本。\n''')
+    (out / 'release-notes.md').write_text(f'''hongguoTV {version}（versionCode {code}），Android 5.0+ 通用包。\n\n{NOTES}\n\n本版本使用新发布证书签名，与旧证书不兼容，无法覆盖安装；升级前须卸载旧版，本机记录不会迁移。旧 0.9 更新器不识别 API21 元数据，首次需手动安装。\n\n源码提交：{commit}。本包为 Android 5 兼容通用包（minSdk 21，内含四种 ABI 的 FFmpeg，API 21–22 启用扩展音频解码），可覆盖 Android 5.0 及以上全部设备，包括 Android 6+ 的 ARM32、ARM64、x86 与 x86_64。附对应完整源码 ZIP（含 GPL-3.0 和第三方许可）、update.json、SHA256SUMS。已通过自动化测试、Release 静态检查和正式签名构建；电视真机兼容性由设备测试继续验证。\n\n构建要求与步骤见源码 kotlin-tv/AUTO_UPDATES.md；版本取自该标签的 Gradle 配置，不使用运行次数改写版本。\n''')
     return data, [*apks, source, manifest, checks]
 
 
@@ -230,7 +225,11 @@ def publish(tag, local=False):
     if local:
         validate_local_publish(tag)
     else:
-        require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and os.environ.get('GITHUB_REF') == 'refs/tags/' + tag, 'Publishing only allowed from canonical repository tag workflow')
+        auto_tag = os.environ.get('HONGGUOTV_AUTO_TAG') == '1'
+        require(os.environ.get('GITHUB_REPOSITORY') == REPOSITORY and
+                (os.environ.get('GITHUB_REF') == 'refs/tags/' + tag or
+                 (auto_tag and os.environ.get('GITHUB_REF') == 'refs/heads/main')),
+                'Publishing only allowed from the canonical repository tag or its auto-tag workflow')
     data, files = prepare(tag)
     # List successfully before interpreting absence. Authentication/network errors fail closed.
     pages = json.loads(run('gh', 'api', '--paginate', '--slurp', f'repos/{REPOSITORY}/releases?per_page=100'))

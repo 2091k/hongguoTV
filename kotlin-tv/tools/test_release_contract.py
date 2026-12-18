@@ -108,27 +108,26 @@ class ReleaseContractTest(unittest.TestCase):
         out.mkdir()
         return directory, out
 
-    def test_both_signed_apks_required_and_copied(self):
+    def test_signed_apk_required_and_copied(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _, out = self.make_apks(root)
-            with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'CERTIFICATE', self.certificate), patch.object(r, 'run', side_effect=[self.badging, self.signature] + [self.badging.replace("'21'", "'23'"), self.signature] * 3) as run:
+            with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'CERTIFICATE', self.certificate), patch.object(r, 'run', side_effect=[self.badging, self.signature]) as run:
                 paths = r.prepare_apks('0.10.0', 10, 21, out)
-            self.assertEqual(['hongguotv-kotlin-0.10.0-' + suffix + '.apk' for suffix in ['android5', 'android6', 'android6-arm32-v7a', 'android6-arm64-v8a']], [p.name for p in paths])
-            self.assertEqual(8, run.call_count)
+            self.assertEqual(['hongguotv-kotlin-0.10.0-android5.apk'], [p.name for p in paths])
+            self.assertEqual(2, run.call_count)
             for path, (_, _, abis) in zip(paths, r.APK_VARIANTS):
                 r.validate_apk_abis(path, abis)
 
-    def test_each_missing_apk_blocks_preparation(self):
-        for variant, suffix, _ in r.APK_VARIANTS:
-            with self.subTest(variant=variant), tempfile.TemporaryDirectory() as tmp:
-                root = Path(tmp)
-                directory, out = self.make_apks(root)
-                (directory / variant / 'outputs/apk/release' / r.apk_filename(suffix)).unlink()
-                with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'run') as run, self.assertRaisesRegex(ValueError, 'requires Android 5 and Android 6'):
-                    r.prepare_apks('0.10.0', 10, 21, out)
-                run.assert_not_called()
-                self.assertEqual([], list(out.iterdir()))
+    def test_missing_apk_blocks_preparation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory, out = self.make_apks(root)
+            (directory / 'outputs/apk/release' / r.apk_filename('android5')).unlink()
+            with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'run') as run, self.assertRaisesRegex(ValueError, 'requires the Android 5 universal APK'):
+                r.prepare_apks('0.10.0', 10, 21, out)
+            run.assert_not_called()
+            self.assertEqual([], list(out.iterdir()))
 
     def test_stale_split_files_from_previous_build_are_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -140,45 +139,21 @@ class ReleaseContractTest(unittest.TestCase):
                 r.prepare_apks('0.10.0', 10, 21, out)
             run.assert_not_called()
 
-    def test_mislabeled_arm_split_blocks_publication(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            directory, out = self.make_apks(root)
-            listing = directory / 'platform/outputs/apk/release/output-metadata.json'
-            data = json.loads(listing.read_text())
-            for item in data['elements']:
-                if item['outputFile'] == r.apk_filename('android6-arm32-v7a'):
-                    item['filters'] = r.apk_filters('android6-arm64-v8a')
-            listing.write_text(json.dumps(data))
-            with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'run') as run:
-                with self.assertRaisesRegex(ValueError, 'current build output'):
-                    r.prepare_apks('0.10.0', 10, 21, out)
-                run.assert_not_called()
-            self.assertEqual([], list(out.iterdir()))
-
     def test_wrong_architecture_or_missing_decoder_is_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / 'arm32.apk'
-            for names in [['lib/arm64-v8a/libffmpegJNI.so'], ['lib/armeabi-v7a/other.so'], ['lib/armeabi-v7a/libffmpegJNI.so', 'lib/x86/other.so']]:
+            for names in [['lib/arm64-v8a/libffmpegJNI.so'], ['lib/armeabi-v7a/other.so'], ['lib/armeabi-v7a/libffmpegJNI.so', 'lib/x86/other.so'], ['lib/x86/libffmpegJNI.so', 'lib/x86_64/libffmpegJNI.so']]:
                 with zipfile.ZipFile(path, 'w') as package:
                     for name in names:
                         package.writestr(name, b'native')
                 with self.assertRaises(ValueError):
-                    r.validate_apk_abis(path, {'armeabi-v7a'})
+                    r.validate_apk_abis(path, {'armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'})
 
-    def test_platform_package_rejects_any_native_library(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            apk = Path(tmp) / 'platform.apk'
-            with zipfile.ZipFile(apk, 'w') as package:
-                package.writestr('lib/armeabi-v7a/libffmpegJNI.so', b'native')
-            with self.assertRaises(ValueError):
-                r.validate_apk_abis(apk, set())
-
-    def test_invalid_split_signature_blocks_all_asset_copying(self):
+    def test_invalid_signature_blocks_all_asset_copying(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             _, out = self.make_apks(root)
-            with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'CERTIFICATE', self.certificate), patch.object(r, 'run', side_effect=[self.badging, self.signature, self.badging, self.signature.replace(self.certificate, '0' * 64)]), self.assertRaises(ValueError):
+            with patch.object(r, 'ROOT', root), patch.dict(r.os.environ, ANDROID_HOME=tmp), patch.object(r, 'CERTIFICATE', self.certificate), patch.object(r, 'run', side_effect=[self.badging, self.signature.replace(self.certificate, '0' * 64)]), self.assertRaises(ValueError):
                 r.prepare_apks('0.10.0', 10, 21, out)
             self.assertEqual([], list(out.iterdir()))
 
@@ -186,15 +161,14 @@ class ReleaseContractTest(unittest.TestCase):
         self.assertIn('val REPOSITORY = UPDATE_REPOSITORY', (ROOT / 'kotlin-tv/core/src/main/kotlin/com/hongguotv/core/AppUpdates.kt').read_text())
         self.assertIn('UPDATE_REPOSITORY', (ROOT / 'kotlin-tv/core/build.gradle.kts').read_text())
         workflow = (ROOT / '.github/workflows/kotlin-release.yml').read_text()
-        self.assertIn("tags: ['kotlin-v*']", workflow)
-        self.assertNotIn('branches:', workflow)
+        self.assertIn("branches: [main]", workflow)
+        self.assertNotIn("tags: ['kotlin-v*']", workflow)
         self.assertNotIn('workflow_dispatch:', workflow)
         self.assertNotIn('github.repository ==', workflow)
         self.assertIn('bash scripts/build-kotlin.sh', workflow)
         self.assertIn('HONGGUOTV_CERTIFICATE_SHA256', workflow)
         self.assertIn('Pin release certificate from built APKs', workflow)
-        self.assertIn('for legacy in true false', (ROOT / 'scripts/build-kotlin.sh').read_text())
-        self.assertIn('-PlegacyAudio=', (ROOT / 'scripts/build-kotlin.sh').read_text())
+        self.assertIn('-PlegacyAudio=true', (ROOT / 'scripts/build-kotlin.sh').read_text())
         self.assertIn('cancel-in-progress: false', workflow)
         for name in ['KEYSTORE_B64', 'STORE_PASSWORD', 'KEY_ALIAS', 'KEY_PASSWORD']:
             self.assertIn('secrets.HONGGUOTV_' + name, workflow)
@@ -218,10 +192,17 @@ class ReleaseContractTest(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         r.validate_local_publish(self.tag)
 
-    def test_publish_forbidden_from_fork_or_branch(self):
-        for env in [dict(GITHUB_REPOSITORY='fork/hongguoTV', GITHUB_REF='refs/tags/' + self.tag), dict(GITHUB_REPOSITORY=r.REPOSITORY, GITHUB_REF='refs/heads/main')]:
-            with patch.dict(r.os.environ, env), self.assertRaises(ValueError):
-                r.publish(self.tag)
+    def test_publish_requires_canonical_repo_and_tag_context(self):
+        base = dict(GITHUB_REPOSITORY='N3urda/hongguoTV', GITHUB_REF='refs/tags/' + self.tag)
+        with patch.object(r, 'REPOSITORY', 'N3urda/hongguoTV'), patch.dict(r.os.environ, dict(base, GITHUB_REPOSITORY='fork/hongguoTV')), self.assertRaises(ValueError):
+            r.publish(self.tag)
+        with patch.object(r, 'REPOSITORY', 'N3urda/hongguoTV'), patch.dict(r.os.environ, dict(base, GITHUB_REF='refs/heads/main')), self.assertRaises(ValueError):
+            r.publish(self.tag)
+
+    def test_auto_tag_workflow_may_publish_from_main(self):
+        release = dict(tag_name=self.tag, draft=True, target_commitish='a' * 40, assets=[])
+        with patch.object(r, 'REPOSITORY', 'N3urda/hongguoTV'), patch.dict(r.os.environ, dict(GITHUB_REPOSITORY='N3urda/hongguoTV', GITHUB_REF='refs/heads/main', HONGGUOTV_AUTO_TAG='1')), patch.object(r, 'prepare', return_value=(self.manifest(), [])), patch.object(r, 'run', side_effect=[json.dumps([[release]]), '', '']), patch.object(r, 'api', side_effect=[[dict(tag_name=self.tag, draft=True, assets=[])], dict(draft=False, assets=[]), dict(tag_name=self.tag, draft=False, assets=[]), dict(tag_name=self.tag)]), patch.object(r, 'verify_assets'):
+            r.publish(self.tag)
 
     def test_published_rerun_never_uploads(self):
         release = dict(tag_name=self.tag, draft=False)
