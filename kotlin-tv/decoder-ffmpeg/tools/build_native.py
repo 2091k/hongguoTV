@@ -12,6 +12,14 @@ import tarfile
 VERSION = '6.1.6'
 SHA256 = 'd4fcb164028dd3beee5d92c0ac72e46aac6973c75ea12dc14de07bf8f407370a'
 NDK_VERSION = '27.1.12297006'
+# ffmpeg.org is frequently slow or unreachable from CI runners; fall back to
+# mirrors. Every candidate is verified against the pinned SHA-256, so a mirror
+# can never substitute different sources.
+SOURCE_URLS = (
+    f'https://ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz',
+    f'https://github.com/FFmpeg/FFmpeg/releases/download/n{VERSION}/ffmpeg-{VERSION}.tar.xz',
+    f'https://www.mirrorservice.org/sites/ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz',
+)
 MODULE = Path(__file__).resolve().parents[1]
 ABIS = {
     'armeabi-v7a': ('arm', 'armv7-a', 'armv7a-linux-androideabi'),
@@ -21,19 +29,29 @@ ABIS = {
 }
 
 
+def download(temporary):
+    last = None
+    for url in SOURCE_URLS:
+        try:
+            # curl's default retry set excludes TLS/connection resets (exit 35).
+            # Bound both each transfer and the retry window on ephemeral CI runners.
+            subprocess.run(['curl', '-fL', '--retry', '3', '--retry-all-errors',
+                            '--retry-max-time', '300', '--connect-timeout', '30',
+                            '--max-time', '180', url, '-o', str(temporary)], check=True)
+            return
+        except subprocess.CalledProcessError as error:
+            last = error
+            temporary.unlink(missing_ok=True)
+    raise RuntimeError(f'All FFmpeg source mirrors failed: {last}')
+
+
 def source_archive():
     archive = MODULE / 'build' / f'ffmpeg-{VERSION}.tar.xz'
     archive.parent.mkdir(parents=True, exist_ok=True)
     if not archive.exists():
         temporary = archive.with_suffix('.download')
         try:
-            # curl's default retry set excludes TLS/connection resets (exit 35).
-            # Bound both each transfer and the retry window on ephemeral CI runners.
-            subprocess.run(['curl', '-fL', '--retry', '3', '--retry-all-errors',
-                            '--retry-max-time', '300', '--connect-timeout', '30',
-                            '--max-time', '120',
-                            f'https://ffmpeg.org/releases/ffmpeg-{VERSION}.tar.xz',
-                            '-o', str(temporary)], check=True)
+            download(temporary)
             if hashlib.sha256(temporary.read_bytes()).hexdigest() != SHA256:
                 raise ValueError(f'FFmpeg source checksum mismatch: {temporary}')
             temporary.replace(archive)

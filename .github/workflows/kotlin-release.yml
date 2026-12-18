@@ -25,6 +25,13 @@ jobs:
           path: ~/.m2/repository/org/robolectric
           key: robolectric-${{ runner.os }}-4.14.1
           restore-keys: robolectric-${{ runner.os }}-
+      - name: Cache FFmpeg source and native libs
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        with:
+          path: |
+            kotlin-tv/decoder-ffmpeg/build/ffmpeg-6.1.6.tar.xz
+            kotlin-tv/decoder-ffmpeg/build/native-libs
+          key: ffmpeg-native-${{ runner.os }}-6.1.6
       - name: Ensure Gradle wrapper is executable
         run: chmod +x kotlin-tv/gradlew
       - name: Compute release tag from source version

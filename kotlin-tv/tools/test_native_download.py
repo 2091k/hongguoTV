@@ -32,24 +32,39 @@ class NativeDownloadTest(unittest.TestCase):
             self.assertTrue(check)
             self.assertIn('--retry-all-errors', command)
             for option, value in [('--retry', '3'), ('--retry-max-time', '300'),
-                                  ('--connect-timeout', '30'), ('--max-time', '120')]:
+                                  ('--connect-timeout', '30'), ('--max-time', '180')]:
                 self.assertEqual(command[command.index(option) + 1], value)
             self.assertIn(f'https://ffmpeg.org/releases/ffmpeg-{native.VERSION}.tar.xz', command)
             self.assertNotIn('--insecure', command)
             Path(command[command.index('-o') + 1]).write_bytes(self.payload)
-        with patch.object(native.subprocess, 'run', side_effect=download):
+        with patch.object(native.subprocess, 'run', side_effect=download) as run:
             self.assertEqual(native.source_archive(), self.archive)
+            self.assertEqual(1, run.call_count)
         self.assertEqual(self.archive.read_bytes(), self.payload)
         self.assertFalse(self.temporary.exists())
 
-    def test_failed_download_does_not_leave_partial_archive(self):
+    def test_all_mirrors_failing_raises_without_partial_archive(self):
         def download(command, check):
             self.temporary.write_bytes(b'partial')
             raise subprocess.CalledProcessError(35, command)
-        with patch.object(native.subprocess, 'run', side_effect=download):
-            with self.assertRaises(subprocess.CalledProcessError):
+        with patch.object(native.subprocess, 'run', side_effect=download) as run:
+            with self.assertRaisesRegex(RuntimeError, 'All FFmpeg source mirrors failed'):
                 native.source_archive()
+            self.assertEqual(len(native.SOURCE_URLS), run.call_count)
         self.assertFalse(self.archive.exists())
+        self.assertFalse(self.temporary.exists())
+
+    def test_second_mirror_is_used_when_primary_fails(self):
+        calls = []
+        def download(command, check):
+            calls.append(command)
+            if len(calls) == 1:
+                raise subprocess.CalledProcessError(28, command)
+            Path(command[command.index('-o') + 1]).write_bytes(self.payload)
+        with patch.object(native.subprocess, 'run', side_effect=download):
+            self.assertEqual(native.source_archive(), self.archive)
+        self.assertEqual(2, len(calls))
+        self.assertIn(native.SOURCE_URLS[1], calls[1])
         self.assertFalse(self.temporary.exists())
 
     def test_checksum_mismatch_is_not_promoted_to_archive(self):
